@@ -10,14 +10,14 @@ research and execution system, not a profit guarantee.
 - Technical analysis: use the deterministic strategy in
   `trader/strategies/technical.py` as the primary entry/exit source.
 - Risk review: enforce `config.yaml` risk limits before every order.
-- Execution: use Alpaca paper trading unless `live: true` is deliberately set.
-- Journal: write a dated markdown journal entry for every trading day, including
-  days where every decision is HOLD.
+- Execution: Alpaca paper trading only. ARIA refuses to start with `live: true`;
+  never add a way around that.
+- Journal: a journal entry is saved to the database for every trading day,
+  including days where every decision is HOLD.
 
 ## Hard Rules
 
-- Paper mode is the default. Do not recommend live trading until paper results
-  are reviewed across many market conditions.
+- Paper only. Never enable, suggest, or build live trading.
 - Never treat an LLM opinion as a standalone buy signal.
 - Never exceed configured max position size or max open position count.
 - Preserve a clear audit trail for every BUY, SELL, HOLD, veto, and error.
@@ -39,8 +39,12 @@ Before placing or approving a trade, answer:
 ## Daily Commands
 
 ```bash
-python3 -m backtest.run
-python3 -m trader.journal
+python -m trader.run_once
+python -m backtest.run
+python -m trader.journal
+pytest
 ```
 
-The journal output belongs in `journal/YYYY-MM-DD.md`.
+Journals are stored in the database (`journals` table) and shown on the
+dashboard. `python -m trader.journal --out-dir journal` also writes
+`journal/YYYY-MM-DD.md`.
