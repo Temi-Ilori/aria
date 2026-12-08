@@ -66,13 +66,76 @@ the order size, position cap, and position count above.
 `client_order_id` (`aria-<date>-<symbol>-<side>`). Alpaca rejects a reused ID,
 so a retried run can never place the same order twice.
 
-## Run locally (Phase 1)
+## Run with Docker (recommended)
+
+Requires Docker Desktop (or any Docker with Compose v2).
+
+```bash
+cp .env.example .env
+# edit .env: Alpaca PAPER keys, and a POSTGRES_PASSWORD
+#   (letters/digits only; e.g. `openssl rand -hex 24`)
+
+docker compose up -d --build     # Postgres + dashboard
+open http://127.0.0.1:5000
+```
+
+The trader and backtester are jobs, not servers, so `up` doesn't start them.
+Run them on demand:
+
+```bash
+docker compose run --rm trader                                   # one trading pass
+docker compose run --rm backtester --symbol SPY --years 2        # saved to Postgres
+docker compose logs -f dashboard                                 # JSON logs
+docker compose down          # stop; data kept in the pgdata volume
+docker compose down -v       # stop and delete the database
+```
+
+What compose sets up:
+
+- **Postgres 17** with a `pg_isready` healthcheck. It isn't published to your
+  machine; only containers on the compose network can reach it.
+- **Dashboard** waits for Postgres to be *healthy*, not just started. It's
+  bound to `127.0.0.1:5000` only and receives no API keys, just `DATABASE_URL`.
+- **trader / backtester** load `.env` for the keys. They're in the `jobs`
+  profile, so they only run when asked.
+- All app containers run as a non-root user with a read-only filesystem, no
+  Linux capabilities, and `no-new-privileges`.
+
+### Images
+
+One multi-stage `Dockerfile` builds three images (`--target`):
+
+| Image | Contains | Pull size* | Runs |
+|---|---|---|---|
+| `aria-dashboard` | Flask, gunicorn, SQLAlchemy. **No broker or LLM SDKs** | ~64 MB | `gunicorn` on :8000 |
+| `aria-trader` | strategy, alpaca-py, pandas, anthropic | ~115 MB | `python -m trader.run_once` |
+| `aria-backtester` | trader image + `backtest/` | ~115 MB | `python -m backtest.run` |
+
+\*compressed, per platform.
+
+- Base image pinned by version **and** digest (`python:3.12.16-slim-trixie@sha256:…`).
+- Dependencies are installed in separate build stages; final images copy only
+  the finished virtualenv. Every package version is locked in
+  `constraints.txt` (regenerate with `scripts/lock-deps.sh`).
+- Runs as UID 10001; application code is owned by root and read-only.
+- `.dockerignore` is an allowlist, so `.env`, `trades.db`, and `.git` never
+  enter the build.
+
+Multi-platform builds (amd64 for the cloud, arm64 for Apple Silicon) are
+defined in `docker-bake.hcl`:
+
+```bash
+docker buildx bake -f docker-bake.hcl          # all three, both platforms
+docker buildx bake -f docker-bake.hcl --load   # and load into local Docker
+```
+
+## Run without Docker
 
 Requires Python 3.12.
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c constraints.txt
 cp .env.example .env     # add your Alpaca PAPER keys
 ```
 
@@ -142,6 +205,9 @@ trader/       engine, strategy, risk, broker, store, journal, run_once
 dashboard/    read-only Flask app
 backtest/     backtester
 tests/        pytest suite (fake broker, synthetic data)
+requirements/ per-image dependencies (dashboard.txt, trader.txt)
+scripts/      lock-deps.sh (regenerates constraints.txt)
+Dockerfile, docker-compose.yml, docker-bake.hcl, gunicorn.conf.py
 journal/      historical journal markdown (new journals live in the DB)
 legacy/       old macOS launchd scripts, removed after Phase 4
 ```
@@ -150,7 +216,7 @@ legacy/       old macOS launchd scripts, removed after Phase 4
 
 - [x] Phase 0: secrets audit, `.gitignore`, `.env.example`
 - [x] Phase 1: separate services, Postgres, health checks, JSON logs, tests
-- [ ] Phase 2: Docker images and `docker compose`
+- [x] Phase 2: Docker images (multi-stage, non-root, amd64 + arm64) and `docker compose`
 - [ ] Phase 3: GitHub Actions CI (lint, tests, backtest gate) and GHCR images
 - [ ] Phase 4: Kubernetes on kind (CronJob, StatefulSet, Secrets, ConfigMap, Jobs)
 - [ ] Phase 5: managed cluster with automated rollouts
