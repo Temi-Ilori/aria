@@ -1,15 +1,24 @@
-"""Write a markdown journal from the event/state database."""
+"""Write a markdown journal from the event/state database.
+
+The journal is saved to the database (journals table), where the dashboard
+reads it. Containers have no durable disk, so files are optional:
+
+  python -m trader.journal                      # today -> database
+  python -m trader.journal --date 2026-12-05    # a past day
+  python -m trader.journal --out-dir journal    # also write journal/<day>.md
+"""
 from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .config import base_dir, load_config
-from .store import events_between, get_state
+from .config import load_config
+from .store import events_between, get_state, save_journal
 
 
 def _local_tz() -> ZoneInfo:
@@ -170,25 +179,31 @@ def render_journal(day: str, events: list[dict], is_today: bool = True) -> str:
     return "\n".join(lines)
 
 
-def write_journal(day: str | None = None) -> str:
+def write_journal(day: str | None = None, out_dir: str | None = None) -> str:
+    """Render the journal for `day` (default today) and save it to the
+    database. If out_dir is given, also write <out_dir>/<day>.md.
+    Returns the day written."""
     today = datetime.now(_local_tz()).date().isoformat()
     day = day or today
     events = events_for_day(day)
     text = render_journal(day, events, is_today=(day == today))
-    out_dir = os.path.join(base_dir(), "journal")
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, f"{day}.md")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    return path
+    save_journal(day, text)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, f"{day}.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+    return day
 
 
 def main():
+    from .logging_setup import setup_logging
+    setup_logging("journal")
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", help="local date, YYYY-MM-DD")
+    parser.add_argument("--out-dir", help="also write <out-dir>/<date>.md")
     args = parser.parse_args()
-    path = write_journal(args.date)
-    print(path)
+    day = write_journal(args.date, args.out_dir)
+    logging.getLogger("aria.journal").info("journal written", extra={"day": day})
 
 
 if __name__ == "__main__":
