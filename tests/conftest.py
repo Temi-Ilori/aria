@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 
 import pandas as pd
 import pytest
@@ -81,10 +82,18 @@ class FakeBroker:
 # ---------- fixtures ----------
 @pytest.fixture(autouse=True)
 def temp_db(tmp_path, monkeypatch):
-    """Every test gets its own empty database file."""
-    monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "test.db"))
+    """Every test gets its own empty database.
+
+    SQLite by default. Set TEST_DATABASE_URL to run the same suite against a
+    real Postgres (CI does this); tables are wiped before each test.
+    """
+    url = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    store.reset_engine()
+    store.metadata.drop_all(store.get_engine())
     store.init_db()
     yield
+    store.reset_engine()
 
 
 @pytest.fixture
