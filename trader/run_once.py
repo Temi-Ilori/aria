@@ -3,7 +3,7 @@
     python -m trader.run_once
 
 Exit codes (Kubernetes uses them to decide whether to retry):
-  0  success, OR market closed today (weekend/holiday): nothing to retry
+  0  success, OR market closed right now (after hours, weekend, holiday)
   1  the pass failed or some symbols errored: retry is safe, because
      symbols already handled today are skipped and every order carries a
      deterministic client_order_id that Alpaca won't accept twice
@@ -37,7 +37,7 @@ def main(engine=None) -> int:
     # Alpaca's clock knows weekends, holidays, and early closes, so the
     # CronJob can simply fire every weekday and let this decide.
     if not engine.broker.market_open():
-        log.info("market closed (weekend or holiday); nothing to do",
+        log.info("market closed (after hours, weekend, or holiday); nothing to do",
                  extra={"market_open": False})
         return 0
 
