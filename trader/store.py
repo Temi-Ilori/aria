@@ -16,6 +16,7 @@ upgrade path once the schema starts changing.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -34,6 +35,9 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 
 from .config import base_dir
+
+_events_log = logging.getLogger("aria.events")
+_RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 
 metadata = MetaData()
 
@@ -158,6 +162,13 @@ def _event_row(r) -> dict:
 
 # ---------- events ----------
 def log_event(kind: str, symbol: str | None = None, detail=None):
+    """Record an audit event in the database AND as a structured log line."""
+    level = logging.ERROR if kind == "error" else logging.INFO
+    fields = detail if isinstance(detail, dict) else {"detail": detail}
+    # logging refuses extra keys that clash with LogRecord's own attributes
+    # (msg, name, args...); prefix those so logging can never crash a trade.
+    fields = {(f"detail_{k}" if k in _RESERVED else k): v for k, v in fields.items()}
+    _events_log.log(level, kind, extra={"event": kind, "symbol": symbol, **fields})
     if not isinstance(detail, str):
         detail = json.dumps(detail, default=str)
     with get_engine().begin() as c:
