@@ -1,0 +1,25 @@
+{
+  "routines": [
+    {
+      "name": "Morning Research",
+      "schedule": "45 9 * * 1-5",
+      "timezone": "America/New_York",
+      "prompt": "Check market/account state, review the watchlist, and summarize technical context. Do not place trades in this routine. Append findings to journal/YYYY-MM-DD.md.",
+      "allowed_tools": ["bash", "read", "write"]
+    },
+    {
+      "name": "Trading Session",
+      "schedule": "0 10 * * 1-5",
+      "timezone": "America/New_York",
+      "prompt": "Run the trading tick in paper mode, review positions and risk limits, and log all BUY, SELL, HOLD, veto, and error decisions.",
+      "allowed_tools": ["bash", "read", "write"]
+    },
+    {
+      "name": "End Of Day Journal",
+      "schedule": "15 16 * * 1-5",
+      "timezone": "America/New_York",
+      "prompt": "Run python3 -m trader.journal and review the generated daily journal for orders, holds, errors, and next-day watch items.",
+      "allowed_tools": ["bash", "read", "write"]
+    }
+  ]
+}

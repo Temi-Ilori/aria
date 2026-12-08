@@ -1,0 +1,39 @@
+# ---- Trading mode ----
+live: false          # NEVER set true until you've watched paper results you trust
+poll_seconds: 60     # how often the loop wakes up
+
+# ---- Universe ----
+symbols:
+  - AAPL
+  - MSFT
+  - SPY
+  - NVDA
+
+# ---- Technical signal params ----
+strategy:
+  version: v2           # v1 = MA crossover, v2 = trend state; paper/live engine uses this
+  fast_ma: 20
+  slow_ma: 50
+  rsi_period: 14
+  rsi_overbought: 70
+  rsi_oversold: 30
+  bars_lookback: 200   # how many daily bars to pull for indicators
+
+# ---- LLM overlay (optional) ----
+llm:
+  enabled: true        # ignored if ANTHROPIC_API_KEY is blank
+  model: claude-sonnet-4-6
+  # If sentiment for a symbol is below this, BUY signals are vetoed.
+  min_sentiment_to_buy: -0.2
+
+# ---- Journal ----
+journal:
+  timezone: America/Chicago   # IANA timezone for daily journal timestamps
+
+# ---- Risk manager (hard limits, enforced before every order) ----
+risk:
+  max_position_pct: 0.10        # max % of equity in a single name
+  max_open_positions: 4
+  max_daily_loss_pct: 0.03      # kill switch: stop trading if down this much today
+  order_notional_pct: 0.05      # size of each new buy as % of equity
+  allow_shorting: false

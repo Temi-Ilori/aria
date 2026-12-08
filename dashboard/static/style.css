@@ -1,0 +1,97 @@
+:root{
+  --bg:#0b0f0e;
+  --panel:#111816;
+  --line:#1f2b28;
+  --ink:#d8e0dc;
+  --dim:#6f7d78;
+  --up:#3fd68b;       /* signature green */
+  --down:#ff6b5e;
+  --amber:#e8b04b;
+  --accent:#3fd68b;
+  --mono:"SFMono-Regular",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--bg);color:var(--ink);
+  font-family:var(--mono);font-size:13px;line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+.grid{
+  display:grid;gap:1px;background:var(--line);
+  grid-template-columns:1fr 1fr;
+  grid-template-areas:
+    "bar bar"
+    "hero hero"
+    "pos risk"
+    "feed feed";
+  min-height:100vh;
+}
+@media(max-width:760px){
+  .grid{grid-template-columns:1fr;
+    grid-template-areas:"bar" "hero" "pos" "risk" "feed";}
+}
+
+.bar{grid-area:bar;background:var(--bg);display:flex;align-items:center;
+  justify-content:space-between;padding:14px 20px}
+.brand{display:flex;align-items:center;gap:12px}
+.name{letter-spacing:.32em;font-weight:600}
+.mode{font-size:11px;color:var(--dim);border:1px solid var(--line);
+  padding:2px 8px;border-radius:2px;letter-spacing:.14em;text-transform:uppercase}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim);
+  box-shadow:0 0 0 0 rgba(63,214,139,.5)}
+.dot.live{background:var(--up);animation:pulse 2.4s infinite}
+.dot.dead{background:var(--down)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,214,139,.45)}
+  70%{box-shadow:0 0 0 7px rgba(63,214,139,0)}100%{box-shadow:0 0 0 0 rgba(63,214,139,0)}}
+
+.controls{display:flex;gap:8px}
+.btn{font-family:var(--mono);font-size:11px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink);background:transparent;
+  border:1px solid var(--line);padding:7px 14px;border-radius:2px;cursor:pointer;
+  transition:border-color .15s,color .15s}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.hero{grid-area:hero;background:var(--panel);padding:34px 20px 30px;
+  display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.hero-label{color:var(--dim);letter-spacing:.34em;font-size:11px}
+.equity{font-size:clamp(40px,8vw,76px);font-weight:600;letter-spacing:-.02em;
+  font-variant-numeric:tabular-nums;line-height:1}
+.pl{font-size:15px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.pl.up{color:var(--up)} .pl.down{color:var(--down)}
+.meta{color:var(--dim);font-size:11px;margin-top:8px;letter-spacing:.04em}
+
+.panel{background:var(--panel);padding:0}
+.positions{grid-area:pos}.risk{grid-area:risk}.feed{grid-area:feed}
+.panel-head{color:var(--dim);letter-spacing:.28em;font-size:11px;
+  padding:14px 18px 10px;border-bottom:1px solid var(--line)}
+
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{text-align:right;color:var(--dim);font-weight:400;font-size:10px;
+  letter-spacing:.12em;padding:8px 18px}
+th:first-child{text-align:left}
+td{text-align:right;padding:9px 18px;border-top:1px solid var(--line)}
+td:first-child{text-align:left;color:var(--ink)}
+.empty{text-align:center;color:var(--dim);padding:22px}
+.pos-up{color:var(--up)} .pos-down{color:var(--down)}
+
+.kv{list-style:none;margin:0;padding:10px 0}
+.kv li{display:flex;justify-content:space-between;padding:7px 18px}
+.kv .k{color:var(--dim)} .kv .v{font-variant-numeric:tabular-nums}
+
+.feedlist{max-height:300px;overflow:auto}
+.row{display:grid;grid-template-columns:64px 64px 1fr;gap:10px;
+  padding:7px 18px;border-top:1px solid var(--line);align-items:baseline}
+.row .t{color:var(--dim);font-size:11px}
+.row .tag{font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+.tag.signal{color:var(--ink)} .tag.order{color:var(--up)}
+.tag.veto{color:var(--amber)} .tag.error{color:var(--down)}
+.tag.info{color:var(--dim)}
+.row .d{color:var(--ink);word-break:break-word}
+.row .d .sym{color:var(--accent)}
+
+.banner{position:fixed;left:0;right:0;bottom:0;background:var(--amber);
+  color:#1a1205;padding:12px 20px;font-size:12px;letter-spacing:.02em}
+.banner.err{background:var(--down);color:#1a0605}
+.hidden{display:none}

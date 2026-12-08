@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Trader</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="grid">
+
+  <header class="bar">
+    <div class="brand">
+      <span class="dot" id="livedot"></span>
+      <span class="name">AI&nbsp;TRADER</span>
+      <span class="mode" id="mode">—</span>
+    </div>
+    <div class="controls">
+      <button id="btn-tick" class="btn">Run tick</button>
+      <button id="btn-toggle" class="btn">Pause</button>
+    </div>
+  </header>
+
+  <!-- signature: the equity / day P&L readout -->
+  <section class="hero" id="hero">
+    <div class="hero-label">EQUITY</div>
+    <div class="equity" id="equity">—</div>
+    <div class="pl" id="daypl">today —</div>
+    <div class="meta" id="acctmeta"></div>
+  </section>
+
+  <section class="panel positions">
+    <div class="panel-head">POSITIONS</div>
+    <table id="postable">
+      <thead><tr><th>SYM</th><th>QTY</th><th>ENTRY</th><th>VALUE</th><th>P&L</th></tr></thead>
+      <tbody id="posbody"><tr><td colspan="5" class="empty">No open positions.</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel risk">
+    <div class="panel-head">RISK LIMITS</div>
+    <ul id="risklist" class="kv"></ul>
+  </section>
+
+  <section class="panel feed">
+    <div class="panel-head">ACTIVITY</div>
+    <div id="feed" class="feedlist"></div>
+  </section>
+
+</div>
+
+<div id="banner" class="banner hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
