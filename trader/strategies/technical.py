@@ -1,4 +1,3 @@
-from __future__ import annotations
 """Deterministic technical signal core. This decides entries and exits.
 
 Signal = MA crossover gated by RSI:
@@ -11,7 +10,10 @@ Signal v2 = trend state gated by RSI:
   SELL when fast MA is below slow MA, price breaks below slow MA, or RSI is high
 Otherwise HOLD.
 """
+from __future__ import annotations
+
 import math
+
 import pandas as pd
 
 

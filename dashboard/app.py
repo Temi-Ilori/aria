@@ -1,15 +1,17 @@
-from __future__ import annotations
 """Dashboard + background trading loop.
 
 Starts the engine in a background thread and serves a live status page.
 The page polls /api/state. Controls let you pause/resume the loop and run a
 single tick on demand.
 """
+from __future__ import annotations
+
+import logging
 import os
 import sys
-import logging
 import warnings
-from flask import Flask, jsonify, render_template, request, abort
+
+from flask import Flask, abort, jsonify, render_template, request
 
 warnings.filterwarnings("ignore", message="urllib3 v2 only supports OpenSSL.*")
 
@@ -20,7 +22,7 @@ DASHBOARD_ROOT = os.path.dirname(os.path.abspath(__file__))
 
 from trader.config import load_config
 from trader.engine import Engine
-from trader.store import recent_events, get_state
+from trader.store import get_state, recent_events
 
 app = Flask(
     __name__,

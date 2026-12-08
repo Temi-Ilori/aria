@@ -1,4 +1,3 @@
-from __future__ import annotations
 """Backtester for the same strategy the live engine uses.
 
 It reuses trader.strategies.technical so what you test is exactly what trades.
@@ -21,15 +20,17 @@ Usage:
   python3 -m backtest.run --years 5 --symbol SPY
   python3 -m backtest.run --strategy v2   # compare the trend-state signal
 """
+from __future__ import annotations
+
 import argparse
-import os
 import math
+import os
 import statistics
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from trader.config import load_config, base_dir
+from trader.config import base_dir, load_config
 from trader.strategies.technical import (
     compute_indicators,
     technical_signal,
@@ -39,10 +40,10 @@ from trader.strategies.technical import (
 
 # ---------- data ----------
 def load_bars_alpaca(symbol: str, years: int, keys: dict) -> pd.DataFrame:
+    from alpaca.data.enums import Adjustment
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
-    from alpaca.data.enums import Adjustment
 
     client = StockHistoricalDataClient(keys["alpaca_key"], keys["alpaca_secret"])
     start = datetime.now(timezone.utc) - timedelta(days=int(years * 365.25) + 10)
@@ -205,7 +206,10 @@ def print_report(results, years, strategy_name):
     }
     print(f"BACKTEST  ·  {years}y daily  ·  strategy: {labels[strategy_name]}")
     print("=" * 72)
-    header = f"{'SYM':<6}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}{'Sharpe':>9}{'Trades':>8}{'Win%':>7}"
+    header = (
+        f"{'SYM':<6}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}"
+        f"{'Sharpe':>9}{'Trades':>8}{'Win%':>7}"
+    )
     print(header)
     print("-" * 72)
     for r in results:

@@ -1,4 +1,3 @@
-from __future__ import annotations
 """The engine. One decision per symbol per trading day:
 
   1. pull completed daily bars -> compute indicators -> technical signal
@@ -19,15 +18,17 @@ Run modes:
   - tick(): one pass over all symbols (used by the loop and the dashboard)
   - run_forever(): loop with poll_seconds sleep, in a background thread
 """
+from __future__ import annotations
+
 import threading
 
-from .config import load_config
 from .broker import Broker, DuplicateOrder, client_order_id, market_today
-from .risk import RiskManager
+from .config import load_config
 from .news import News
-from .strategies.technical import compute_indicators, technical_signal, technical_signal_v2
+from .risk import RiskManager
+from .store import get_state, init_db, log_event, set_state
 from .strategies.llm_overlay import LLMOverlay
-from .store import init_db, log_event, set_state, get_state
+from .strategies.technical import compute_indicators, technical_signal, technical_signal_v2
 
 
 class Engine:

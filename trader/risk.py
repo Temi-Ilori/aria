@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Hard risk gate. Sits between signals and execution. Can veto any order.
 
 Checks, in order:
@@ -9,6 +7,8 @@ Checks, in order:
   - shorting disabled -> never sell what you don't own
 Returns (allowed: bool, reason: str).
 """
+from __future__ import annotations
+
 from .broker import market_today
 from .store import get_state, set_state
 

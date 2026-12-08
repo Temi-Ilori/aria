@@ -1,5 +1,6 @@
-from __future__ import annotations
 """Write a markdown journal from the event/state database."""
+from __future__ import annotations
+
 import argparse
 import json
 import os
