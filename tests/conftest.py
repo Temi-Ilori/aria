@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from trader import store
+from trader.broker import DuplicateOrder
 from trader.config import load_config
 
 
@@ -62,11 +63,19 @@ class FakeBroker:
     def daily_bars(self, symbol, lookback):
         return self.bars.get(symbol, pd.DataFrame({"close": []}))
 
-    def market_buy(self, symbol, notional, **kwargs):
-        self.orders.append({"side": "BUY", "symbol": symbol, "notional": notional, **kwargs})
+    # Like Alpaca, reject a client_order_id that was already used.
+    def _accept(self, order):
+        if any(o["client_order_id"] == order["client_order_id"] for o in self.orders):
+            raise DuplicateOrder(order["client_order_id"])
+        self.orders.append(order)
 
-    def market_sell_all(self, symbol, **kwargs):
-        self.orders.append({"side": "SELL", "symbol": symbol, **kwargs})
+    def market_buy(self, symbol, notional, client_order_id):
+        self._accept({"side": "BUY", "symbol": symbol, "notional": notional,
+                      "client_order_id": client_order_id})
+
+    def market_sell_all(self, symbol, qty, client_order_id):
+        self._accept({"side": "SELL", "symbol": symbol, "qty": qty,
+                      "client_order_id": client_order_id})
 
 
 # ---------- fixtures ----------

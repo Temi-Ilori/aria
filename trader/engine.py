@@ -22,7 +22,7 @@ Run modes:
 import threading
 
 from .config import load_config
-from .broker import Broker, market_today
+from .broker import Broker, DuplicateOrder, client_order_id, market_today
 from .risk import RiskManager
 from .news import News
 from .strategies.technical import compute_indicators, technical_signal, technical_signal_v2
@@ -98,18 +98,34 @@ class Engine:
                 log_event("veto", symbol, {"reason": reason})
                 return
             notional = self.risk.buy_notional(account)
-            self.broker.market_buy(symbol, notional)
+            cid = client_order_id(symbol, "BUY")
+            try:
+                self.broker.market_buy(symbol, notional, client_order_id=cid)
+            except DuplicateOrder:
+                # A previous (crashed) run already sent today's order.
+                pending.add(symbol)
+                log_event("info", symbol, f"order {cid} already submitted; not resent")
+                return
             pending.add(symbol)
-            log_event("order", symbol, {"side": "BUY", "notional": notional})
+            log_event("order", symbol,
+                      {"side": "BUY", "notional": notional, "client_order_id": cid})
 
         elif action == "SELL":
             ok, reason = self.risk.check_sell(symbol, positions)
             if not ok:
                 log_event("veto", symbol, {"reason": reason})
                 return
-            self.broker.market_sell_all(symbol)
+            qty = positions[symbol]["qty"]
+            cid = client_order_id(symbol, "SELL")
+            try:
+                self.broker.market_sell_all(symbol, qty=qty, client_order_id=cid)
+            except DuplicateOrder:
+                pending.add(symbol)
+                log_event("info", symbol, f"order {cid} already submitted; not resent")
+                return
             pending.add(symbol)
-            log_event("order", symbol, {"side": "SELL", "qty": "all"})
+            log_event("order", symbol,
+                      {"side": "SELL", "qty": qty, "client_order_id": cid})
 
     def tick(self, force: bool = False):
         """One pass. `force=True` (the dashboard's "Run tick" button)
