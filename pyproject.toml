@@ -1,0 +1,16 @@
+# Tool settings only. ARIA isn't packaged for PyPI; this file just
+# configures pytest and ruff in one place.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["legacy"]
+
+[tool.ruff.lint]
+# E/F = pyflakes + pycodestyle errors (real bugs, unused imports),
+# I = import sorting, B = bugbear (common Python pitfalls)
+select = ["E", "F", "I", "B"]
