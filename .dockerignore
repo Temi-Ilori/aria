@@ -1,0 +1,15 @@
+# Allowlist: ignore everything, then add back only what images need.
+# Anything new (a secrets file, a database, a venv) stays out by default.
+*
+
+!requirements/
+!constraints.txt
+!config.yaml
+!gunicorn.conf.py
+!trader/
+!dashboard/
+!backtest/
+
+# Never ship caches, even inside allowed folders.
+**/__pycache__
+**/*.py[cod]
