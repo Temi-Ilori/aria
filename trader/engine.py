@@ -3,24 +3,25 @@
   1. pull completed daily bars -> compute indicators -> technical signal
   2. if BUY, ask LLM overlay for sentiment; veto if too bearish
   3. run the signal through the risk manager
-  4. execute (paper or live) and log everything
+  4. execute (paper only) and log everything
 
 Timing mirrors the backtest: the strategy runs on daily bars, so it decides on
 yesterday's close and acts once, at the start of the session (the backtest
-fills at the next bar's open). The loop still wakes every poll_seconds to keep
-the dashboard's account/positions fresh, but it only evaluates symbols while
-the market is open and only once per symbol per day.
+fills at the next bar's open). It only evaluates symbols while the market is
+open and only once per symbol per day.
 
 Position handling also mirrors the backtest: one entry per symbol (no adding
 to an existing or pending position), and SELL only closes an existing one.
 
 Run modes:
-  - tick(): one pass over all symbols (used by the loop and the dashboard)
-  - run_forever(): loop with poll_seconds sleep, in a background thread
+  - tick(): one pass over all symbols. trader/run_once.py calls this once
+    per day from a Kubernetes CronJob.
+  - run_forever(): loop with poll_seconds sleep (local development).
 """
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timezone
 
 from .broker import Broker, DuplicateOrder, client_order_id, market_today
 from .config import load_config
@@ -43,7 +44,6 @@ class Engine:
         self.sp = self.cfg["strategy"]
         self.signal_func = self._signal_function(self.sp.get("version", "v1"))
         self._stop = threading.Event()
-        self._thread = None
         self._tick_lock = threading.Lock()
         set_state("mode", "paper")  # ARIA is paper-only (see config.py)
         set_state("strategy_version", self.sp.get("version", "v1"))
@@ -128,16 +128,22 @@ class Engine:
             log_event("order", symbol,
                       {"side": "SELL", "qty": qty, "client_order_id": cid})
 
-    def tick(self, force: bool = False):
-        """One pass. `force=True` (the dashboard's "Run tick" button)
-        re-evaluates symbols already decided today; it still won't trade
-        while the market is closed."""
-        # The background loop and the dashboard button can both call tick();
-        # never let two passes place orders at the same time.
-        with self._tick_lock:
-            self._tick(force)
+    def tick(self) -> dict:
+        """One pass over all symbols. Returns a summary:
 
-    def _tick(self, force: bool):
+          {"ok": bool, "market_open": bool, "failed": [symbols that errored]}
+
+        ok is False if the pass itself failed (e.g. account fetch). Failed
+        symbols are not marked done, so a re-run retries only those.
+        """
+        # Never let two passes place orders at the same time.
+        with self._tick_lock:
+            result = self._tick()
+        set_state("last_tick_at", datetime.now(timezone.utc).isoformat())
+        return result
+
+    def _tick(self) -> dict:
+        failed: list[str] = []
         try:
             account = self.broker.account()
             positions = self.broker.positions()
@@ -149,7 +155,7 @@ class Engine:
             if not is_open:
                 # Orders sent now would sit unfilled until the next open.
                 set_state("last_tick_ok", True)
-                return
+                return {"ok": True, "market_open": False, "failed": failed}
 
             today = market_today().isoformat()
             kill = self.risk.kill_switch_tripped(account)
@@ -160,7 +166,7 @@ class Engine:
             pending = self.broker.open_order_symbols()
             for sym in self.symbols:
                 done_key = f"evaluated:{sym}"
-                if not force and get_state(done_key) == today:
+                if get_state(done_key) == today:
                     continue
                 if kill and sym not in positions:
                     # Kill switch: nothing to manage for symbols we don't hold
@@ -171,26 +177,19 @@ class Engine:
                 except Exception as e:
                     # Not marked done, so it is retried on the next tick.
                     log_event("error", sym, str(e))
+                    failed.append(sym)
             set_state("last_tick_ok", True)
+            return {"ok": True, "market_open": True, "failed": failed}
         except Exception as e:
             log_event("error", None, f"tick failed: {e}")
             set_state("last_tick_ok", False)
+            return {"ok": False, "market_open": None, "failed": failed}
 
     def run_forever(self):
         log_event("info", None, f"engine started ({get_state('mode')})")
         while not self._stop.is_set():
             self.tick()
             self._stop.wait(self.cfg["poll_seconds"])
-
-    def start_background(self):
-        if self._thread and self._thread.is_alive():
-            return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self.run_forever, daemon=True)
-        self._thread.start()
-
-    def is_running(self) -> bool:
-        return bool(self._thread and self._thread.is_alive())
 
     def stop(self):
         self._stop.set()
