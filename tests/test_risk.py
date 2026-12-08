@@ -9,6 +9,8 @@ Limits under test (from config.yaml):
 """
 from __future__ import annotations
 
+from datetime import date
+
 from trader.risk import RiskManager
 
 ACCOUNT = {"equity": 100_000.0, "cash": 100_000.0}
@@ -81,3 +83,21 @@ def test_sell_blocked_without_position_since_shorting_disabled(cfg):
 def test_sell_allowed_with_position(cfg):
     ok, _ = RiskManager(cfg).check_sell("AAPL", {"AAPL": pos(5_000)})
     assert ok
+
+
+def test_kill_switch_day_is_the_new_york_trading_date(cfg, monkeypatch):
+    """The daily anchor resets on the exchange's date, not the server's."""
+    import trader.risk as risk_mod
+    from trader.store import get_state
+
+    monkeypatch.setattr(risk_mod, "market_today", lambda: date(2026, 12, 7))
+    rm = RiskManager(cfg)
+    rm.kill_switch_tripped({"equity": 100_000.0})
+    assert get_state("equity_anchor") == {"date": "2026-12-07", "equity": 100_000.0}
+
+    # Same NY day: anchor is kept, so a 4% drop trips the switch.
+    assert rm.kill_switch_tripped({"equity": 96_000.0})
+
+    # Next NY day: anchor resets to the new morning equity.
+    monkeypatch.setattr(risk_mod, "market_today", lambda: date(2026, 12, 8))
+    assert not rm.kill_switch_tripped({"equity": 96_000.0})
