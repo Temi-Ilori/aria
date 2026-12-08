@@ -1,7 +1,29 @@
+# Secrets: never commit. Copy .env.example to .env and fill it in locally.
 .env
-trades.db
-logs/
+.env.*
+!.env.example
+
+# Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local databases and runtime output
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+logs/
+
+# OS / editor
 .DS_Store
+.idea/
+.vscode/
