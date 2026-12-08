@@ -19,6 +19,11 @@ timeout = int(os.getenv("GUNICORN_TIMEOUT", "30"))
 # On SIGTERM (Kubernetes rollout/scale-down), finish in-flight requests.
 graceful_timeout = 20
 
+# Gunicorn 27's runtime control socket would need a writable $HOME, and the
+# container's filesystem is read-only. Kubernetes manages the process with
+# signals (SIGTERM = graceful shutdown), so it isn't needed.
+control_socket_disable = True
+
 accesslog = "-"
 access_log_format = "%(m)s %(U)s %(s)s"
 
@@ -38,6 +43,9 @@ logconfig_dict = {
         "access": {"class": "logging.StreamHandler", "formatter": "json",
                    "filters": ["access"], "stream": "ext://sys.stdout"},
     },
+    # Gunicorn merges this into its defaults, whose root logger points at a
+    # "console" handler we don't define, so root must be set explicitly.
+    "root": {"handlers": ["stdout"], "level": "INFO"},
     "loggers": {
         "gunicorn.error": {"handlers": ["stdout"], "level": "INFO", "propagate": False},
         "gunicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
