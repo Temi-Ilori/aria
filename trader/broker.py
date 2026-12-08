@@ -1,5 +1,5 @@
 from __future__ import annotations
-"""Thin wrapper over alpaca-py. Paper vs live is a single flag."""
+"""Thin wrapper over alpaca-py. Paper trading only, by design."""
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -43,14 +43,15 @@ def market_today():
 class Broker:
     def __init__(self, cfg: dict):
         keys = cfg["_keys"]
-        self.live = bool(cfg.get("live", False))
+        # Paper-only: this is hardcoded on purpose and never read from config.
+        self.live = False
         self.enabled = bool(keys["alpaca_key"] and keys["alpaca_secret"])
         if not self.enabled:
             self.trading = None
             self.data = None
             return
         self.trading = TradingClient(
-            keys["alpaca_key"], keys["alpaca_secret"], paper=not self.live
+            keys["alpaca_key"], keys["alpaca_secret"], paper=True
         )
         self.data = StockHistoricalDataClient(
             keys["alpaca_key"], keys["alpaca_secret"]

@@ -44,7 +44,7 @@ class Engine:
         self._stop = threading.Event()
         self._thread = None
         self._tick_lock = threading.Lock()
-        set_state("mode", "live" if self.cfg.get("live") else "paper")
+        set_state("mode", "paper")  # ARIA is paper-only (see config.py)
         set_state("strategy_version", self.sp.get("version", "v1"))
 
     def _signal_function(self, version: str):
