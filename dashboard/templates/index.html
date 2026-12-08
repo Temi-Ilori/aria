@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Trader</title>
+<title>ARIA</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -12,13 +12,10 @@
   <header class="bar">
     <div class="brand">
       <span class="dot" id="livedot"></span>
-      <span class="name">AI&nbsp;TRADER</span>
+      <span class="name">ARIA</span>
       <span class="mode" id="mode">—</span>
     </div>
-    <div class="controls">
-      <button id="btn-tick" class="btn">Run tick</button>
-      <button id="btn-toggle" class="btn">Pause</button>
-    </div>
+    <div class="lastrun" id="lastrun">last run —</div>
   </header>
 
   <!-- signature: the equity / day P&L readout -->
@@ -45,6 +42,19 @@
   <section class="panel feed">
     <div class="panel-head">ACTIVITY</div>
     <div id="feed" class="feedlist"></div>
+  </section>
+
+  <section class="panel journal">
+    <div class="panel-head">JOURNAL <span class="sub" id="journalday"></span></div>
+    <pre id="journal" class="journaltext">No journal yet.</pre>
+  </section>
+
+  <section class="panel backtests">
+    <div class="panel-head">BACKTESTS</div>
+    <table>
+      <thead><tr><th>RUN</th><th>STRAT</th><th>SYM</th><th>RETURN</th><th>B&amp;H</th><th>MAXDD</th><th>TRADES</th></tr></thead>
+      <tbody id="btbody"><tr><td colspan="7" class="empty">No backtests yet.</td></tr></tbody>
+    </table>
   </section>
 
 </div>

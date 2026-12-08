@@ -1,5 +1,4 @@
 const $ = (id) => document.getElementById(id);
-let running = true;
 
 function fmtUSD(n){
   if(n===null||n===undefined) return "—";
@@ -63,6 +62,25 @@ function renderRisk(r){
   list.innerHTML = rows.map(([k,v])=>`<li><span class="k">${k}</span><span class="v">${v}</span></li>`).join("");
 }
 
+function pct(x){ return x===null||x===undefined ? "—" : (x*100).toFixed(1)+"%"; }
+
+function renderBacktests(rows){
+  const body = $("btbody");
+  if(!rows.length){ body.innerHTML = '<tr><td colspan="7" class="empty">No backtests yet.</td></tr>'; return; }
+  body.innerHTML = rows.map(r=>`<tr><td>${r.run_id.slice(0,8)}</td><td>${r.strategy}</td>`+
+    `<td>${r.symbol}</td><td>${pct(r.total_return)}</td><td>${pct(r.buy_hold_return)}</td>`+
+    `<td>${pct(r.max_drawdown)}</td><td>${r.num_trades}</td></tr>`).join("");
+}
+
+async function refreshSlow(){
+  try{
+    const j = await (await fetch("/api/journal")).json();
+    $("journalday").textContent = j.day || "";
+    $("journal").textContent = j.markdown || "No journal yet.";
+    renderBacktests(await (await fetch("/api/backtests")).json());
+  }catch(e){}
+}
+
 function banner(msg, isErr){
   const b = $("banner");
   if(!msg){ b.classList.add("hidden"); return; }
@@ -77,19 +95,10 @@ async function refresh(){
 
     $("mode").textContent = (s.mode || "—") +
       (s.market_open===false ? " · market closed" : s.market_open ? " · market open" : "");
-    running = s.running;
-    $("btn-toggle").textContent = running ? "Pause" : "Resume";
-
     const dot = $("livedot");
-    dot.className = "dot " + (s.last_tick_ok===false ? "dead" : running ? "live" : "");
-
-    if(!s.keys_ok){
-      banner("No Alpaca keys found. Add ALPACA_API_KEY and ALPACA_SECRET_KEY to .env, then restart.", true);
-    } else if(s.mode==="live"){
-      banner("LIVE MODE — real money. Orders placed here are real.", true);
-    } else {
-      banner("");
-    }
+    dot.className = "dot " + (s.last_tick_ok===false ? "dead" : s.last_tick_ok ? "live" : "");
+    $("lastrun").textContent = "last run " + (s.last_tick_at ? new Date(s.last_tick_at).toLocaleString() : "—");
+    banner(s.last_tick_ok===false ? "Last trader run failed. Check the trader logs." : "", true);
 
     $("equity").textContent = fmtUSD(s.account?.equity);
     const pl = $("daypl");
@@ -111,16 +120,7 @@ async function refresh(){
   }
 }
 
-$("btn-toggle").onclick = async ()=>{
-  await fetch(running?"/api/pause":"/api/resume",{method:"POST"});
-  refresh();
-};
-$("btn-tick").onclick = async ()=>{
-  const b=$("btn-tick"); b.textContent="…"; b.disabled=true;
-  await fetch("/api/tick",{method:"POST"});
-  b.textContent="Run tick"; b.disabled=false;
-  refresh();
-};
-
 refresh();
+refreshSlow();
 setInterval(refresh, 5000);
+setInterval(refreshSlow, 60000);
