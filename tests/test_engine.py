@@ -5,9 +5,12 @@ runs one tick, and checks which orders the engine placed.
 """
 from __future__ import annotations
 
+import pytest
 from conftest import downtrend_bars, uptrend_bars
 
 from trader.store import recent_events
+
+pytestmark = pytest.mark.risk
 
 
 def only(engine, symbol):

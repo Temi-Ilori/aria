@@ -4,6 +4,9 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
+markers = [
+    "risk: risk limits, kill switch, paper-only and duplicate-order guards, backtest gate (CI 'Risk gate' job)",
+]
 
 [tool.ruff]
 target-version = "py312"
