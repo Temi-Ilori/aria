@@ -147,3 +147,104 @@ jobs:
           worst = max(r["max_drawdown"] * -1 for r in rows)
           print(f"saved {len(rows)} results; worst drawdown {worst:.2%}")
           PY
+
+  # ---------------------------------------------------------------- images
+  # Both image jobs wait for every check above: broken code is never built
+  # for release, let alone published. All three images are built for
+  # linux/amd64 and linux/arm64 from docker-bake.hcl (the same file used
+  # locally). arm64 runs under QEMU emulation on the x86 runner; every
+  # dependency ships prebuilt wheels, so nothing compiles under emulation.
+
+  build-images:
+    name: Build images
+    # PRs: build only, never push, so this job only needs read access.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: [lint, test, risk-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build dashboard, trader, backtester (amd64 + arm64, no push)
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          TAG: ${{ github.sha }}
+        with:
+          source: .
+          files: docker-bake.hcl
+          push: false
+          # Reuse layers from earlier runs (read-only here; main writes).
+          set: |
+            dashboard.cache-from=type=gha,scope=dashboard
+            trader.cache-from=type=gha,scope=trader
+            backtester.cache-from=type=gha,scope=backtester
+
+  publish-images:
+    name: Publish images
+    # Only a push to main (i.e. a merged PR) publishes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, test, risk-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write          # push to ghcr.io; the only write access in this workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          # Short-lived token GitHub issues for this run: no stored credentials.
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Registry path (GHCR requires lowercase)
+        run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - name: Build and push (tags = commit SHA + latest)
+        id: bake
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          TAG: ${{ github.sha }}
+          LATEST: "true"
+        with:
+          source: .
+          files: docker-bake.hcl
+          push: true
+          # Embedded in the image by BuildKit: how/where it was built, and
+          # a list of every package inside it. GHCR displays both.
+          provenance: mode=max
+          sbom: true
+          set: |
+            dashboard.cache-from=type=gha,scope=dashboard
+            dashboard.cache-to=type=gha,scope=dashboard,mode=max
+            trader.cache-from=type=gha,scope=trader
+            trader.cache-to=type=gha,scope=trader,mode=max
+            backtester.cache-from=type=gha,scope=backtester
+            backtester.cache-to=type=gha,scope=backtester,mode=max
+      - name: Summary
+        env:
+          METADATA: ${{ steps.bake.outputs.metadata }}
+        run: |
+          {
+            echo "### Published images"
+            echo
+            echo "| Image | Digest |"
+            echo "|---|---|"
+            for t in dashboard trader backtester; do
+              digest=$(jq -r --arg t "$t" '.[$t]["containerimage.digest"]' <<<"$METADATA")
+              echo "| \`${REGISTRY}/aria-${t}:${GITHUB_SHA}\` | \`${digest}\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
