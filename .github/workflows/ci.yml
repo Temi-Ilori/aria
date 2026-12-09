@@ -1,0 +1,149 @@
+# ARIA continuous integration.
+#
+# Every push and every PR into main runs three independent checks:
+#   Lint, Tests (SQLite + Postgres), and the Risk gate.
+# No real API keys are used anywhere: Alpaca and Anthropic are replaced by a
+# fake broker and deterministic synthetic market data.
+#
+# Actions are pinned to full commit SHAs (version in the comment): a tag can
+# be moved to different code, a SHA can't. Dependabot keeps them current.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Deny everything by default; each job asks for exactly what it needs.
+permissions: {}
+
+# One run per branch+event: a new push cancels the outdated run, except on
+# main, where a run may be publishing images.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  LOG_FORMAT: text
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            constraints.txt
+            requirements*.txt
+            requirements/*.txt
+      - name: Install ruff (version from the lock file)
+        run: pip install ruff -c constraints.txt
+      - name: ruff check
+        run: ruff check . --output-format=github
+
+  test:
+    name: Tests (${{ matrix.database }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      # Throwaway database for this job only. The password is not a secret:
+      # the container lives ~1 minute, inside the runner, with no real data.
+      postgres:
+        image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: aria
+          POSTGRES_PASSWORD: aria
+          POSTGRES_DB: aria_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aria -d aria_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # Empty for the SQLite leg: tests then use a temporary SQLite file.
+      TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://aria:aria@localhost:5432/aria_test' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            constraints.txt
+            requirements*.txt
+            requirements/*.txt
+      - name: Install dependencies (locked)
+        run: pip install -r requirements-dev.txt -c constraints.txt
+      - name: pytest
+        run: pytest -ra
+
+  risk-gate:
+    name: Risk gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: aria
+          POSTGRES_PASSWORD: aria
+          POSTGRES_DB: aria_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aria -d aria_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://aria:aria@localhost:5432/aria_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            constraints.txt
+            requirements*.txt
+            requirements/*.txt
+      - name: Install dependencies (locked)
+        run: pip install -r requirements-dev.txt -c constraints.txt
+      - name: Risk limits, kill switch, paper-only and duplicate-order tests
+        run: pytest -m risk -ra
+      - name: Backtest over synthetic scenarios (real CLI, results to Postgres)
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: |
+          python -m backtest.run --data synthetic --years 3 --run-id "ci-${GITHUB_RUN_ID}"
+          python - <<'PY'
+          from trader import store
+          rows = store.recent_backtest_results()
+          assert len(rows) == 4, rows
+          worst = max(r["max_drawdown"] * -1 for r in rows)
+          print(f"saved {len(rows)} results; worst drawdown {worst:.2%}")
+          PY
