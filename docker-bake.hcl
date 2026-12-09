@@ -1,0 +1,59 @@
+# Build definitions for all ARIA images, shared by local builds and CI.
+#
+#   docker buildx bake -f docker-bake.hcl                # all images, both platforms
+#   docker buildx bake -f docker-bake.hcl --load trader  # load one into local Docker
+#   TAG=<sha> REGISTRY=ghcr.io/temi-ilori \
+#     docker buildx bake -f docker-bake.hcl --push       # CI (Phase 3)
+#
+# Always pass -f docker-bake.hcl: without it, bake also merges in
+# docker-compose.yml.
+#
+# Every image is multi-platform: one tag holding linux/amd64 (most cloud
+# servers) and linux/arm64 (Apple Silicon, AWS Graviton). Each machine pulls
+# the variant that matches its CPU.
+
+variable "REGISTRY" {
+  # Empty for local builds -> "aria-dashboard:local".
+  default = ""
+}
+
+variable "TAG" {
+  default = "local"
+}
+
+variable "PLATFORMS" {
+  default = "linux/amd64,linux/arm64"
+}
+
+function "image" {
+  params = [name]
+  result = REGISTRY == "" ? "${name}:${TAG}" : "${REGISTRY}/${name}:${TAG}"
+}
+
+group "default" {
+  targets = ["dashboard", "trader", "backtester"]
+}
+
+target "_common" {
+  context    = "."
+  dockerfile = "Dockerfile"
+  platforms  = split(",", PLATFORMS)
+}
+
+target "dashboard" {
+  inherits = ["_common"]
+  target   = "dashboard"
+  tags     = [image("aria-dashboard")]
+}
+
+target "trader" {
+  inherits = ["_common"]
+  target   = "trader"
+  tags     = [image("aria-trader")]
+}
+
+target "backtester" {
+  inherits = ["_common"]
+  target   = "backtester"
+  tags     = [image("aria-backtester")]
+}

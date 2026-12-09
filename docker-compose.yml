@@ -1,0 +1,91 @@
+# ARIA local stack.
+#
+#   docker compose up -d --build        # postgres + dashboard (http://127.0.0.1:5000)
+#   docker compose run --rm trader      # one trading pass, then exit
+#   docker compose run --rm backtester --symbol SPY --years 2
+#   docker compose logs -f dashboard
+#   docker compose down                 # stop (data kept in the pgdata volume)
+#   docker compose down -v              # stop AND delete the database
+#
+# Needs a .env next to this file (copy .env.example): Alpaca paper keys and
+# POSTGRES_PASSWORD. Compose reads .env automatically for ${...} below.
+
+name: aria
+
+x-hardening: &hardening
+  # Preview of the Kubernetes securityContext: no writable root filesystem,
+  # no Linux capabilities, no privilege escalation.
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+x-database-env: &database-env
+  DATABASE_URL: postgresql+psycopg://aria:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/aria
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: aria
+      POSTGRES_DB: aria
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Not published to the host: only containers on this network can reach it.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aria -d aria"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+    image: aria-dashboard:local
+    environment:
+      <<: *database-env
+    # No env_file: the dashboard never sees the Alpaca or Anthropic keys.
+    ports:
+      - "127.0.0.1:5000:8000"   # localhost only, not your whole network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    <<: *hardening
+
+  trader:
+    build:
+      context: .
+      target: trader
+    image: aria-trader:local
+    profiles: [jobs]            # not started by `up`; use `docker compose run`
+    env_file: .env
+    environment:
+      <<: *database-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    <<: *hardening
+
+  backtester:
+    build:
+      context: .
+      target: backtester
+    image: aria-backtester:local
+    profiles: [jobs]
+    env_file: .env
+    environment:
+      <<: *database-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    <<: *hardening
+
+volumes:
+  pgdata:
