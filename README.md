@@ -1,5 +1,7 @@
 # ARIA
 
+[![CI](https://github.com/Temi-Ilori/aria/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Temi-Ilori/aria/actions/workflows/ci.yml)
+
 A paper-trading stock bot built as separate services: a scheduled trader, a
 read-only dashboard, a backtester, and Postgres. Technical indicators make
 every decision, an optional LLM can only veto a buy, and a hard risk manager
@@ -190,6 +192,44 @@ The suite covers every risk limit, the kill switch's New York date, the
 paper-only guard, duplicate-order protection on retry, the trader's exit
 codes, the storage layer, and the dashboard's health endpoints.
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and every PR into `main`:
+
+```
+            ┌── Lint (ruff)
+push / PR ──┼── Tests (SQLite) ─┐
+            ├── Tests (Postgres)├──► PR:   Build images  (amd64 + arm64, no push)
+            └── Risk gate ──────┘    main: Publish images → ghcr.io/temi-ilori/aria-*:<sha>, :latest
+```
+
+| Job | What it proves |
+|---|---|
+| **Lint** | `ruff check .` is clean |
+| **Tests** (sqlite, postgres) | full suite against both databases; Postgres is a service container |
+| **Risk gate** | `pytest -m risk` (risk limits, kill switch, paper-only guard, duplicate orders) plus the real backtester over deterministic synthetic scenarios: no entry above 5% of equity or the 10% cap, crash losses within the cap, strategy still trades |
+| **Build images** | PRs: all three images build for amd64 and arm64 |
+| **Publish images** | merges to `main` only: push to GHCR tagged with the commit SHA and `latest` |
+
+Run the gate locally with `pytest -m risk` and
+`python -m backtest.run --data synthetic --no-save`.
+
+Design choices:
+- **No API keys in CI.** A fake broker and synthetic market data
+  (`backtest/synthetic.py`, no randomness) replace Alpaca and Anthropic.
+- **Least privilege.** The workflow defaults to no permissions; each job
+  gets `contents: read`, and only *Publish images* gets `packages: write`,
+  using the short-lived `GITHUB_TOKEN` (no stored credentials).
+- **Pinned everything.** Actions are pinned to commit SHAs, images to
+  digests; Dependabot opens weekly PRs to update them. (The Postgres
+  digest in `ci.yml` is not covered by Dependabot. Keep it in step with
+  `docker-compose.yml`.)
+- **Fast.** pip cache keyed on `constraints.txt`; BuildKit layer cache in
+  the GitHub Actions cache; outdated runs on a branch are cancelled.
+- **Nothing broken ships.** Image jobs run only after every check passes.
+
+Published images: https://github.com/Temi-Ilori?tab=packages
+
 ## Trader exit codes
 
 | Code | Meaning | CronJob behavior |
@@ -204,7 +244,8 @@ codes, the storage layer, and the dashboard's health endpoints.
 trader/       engine, strategy, risk, broker, store, journal, run_once
 dashboard/    read-only Flask app
 backtest/     backtester
-tests/        pytest suite (fake broker, synthetic data)
+tests/        pytest suite (fake broker, synthetic data; `-m risk` = CI gate)
+.github/      CI workflow and Dependabot
 requirements/ per-image dependencies (dashboard.txt, trader.txt)
 scripts/      lock-deps.sh (regenerates constraints.txt)
 Dockerfile, docker-compose.yml, docker-bake.hcl, gunicorn.conf.py
@@ -217,7 +258,7 @@ legacy/       old macOS launchd scripts, removed after Phase 4
 - [x] Phase 0: secrets audit, `.gitignore`, `.env.example`
 - [x] Phase 1: separate services, Postgres, health checks, JSON logs, tests
 - [x] Phase 2: Docker images (multi-stage, non-root, amd64 + arm64) and `docker compose`
-- [ ] Phase 3: GitHub Actions CI (lint, tests, backtest gate) and GHCR images
+- [x] Phase 3: GitHub Actions CI (lint, tests on SQLite + Postgres, risk gate) and GHCR images
 - [ ] Phase 4: Kubernetes on kind (CronJob, StatefulSet, Secrets, ConfigMap, Jobs)
 - [ ] Phase 5: managed cluster with automated rollouts
 
