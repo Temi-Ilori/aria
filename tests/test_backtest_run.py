@@ -7,7 +7,7 @@ import backtest.run as bt
 from trader import store
 
 
-def fake_bars(symbol, years, cfg):
+def fake_bars(symbol, years, cfg, data="auto"):
     df = uptrend_bars(300)
     df["open"] = df["close"]
     return df, "synthetic"
@@ -28,7 +28,7 @@ def test_no_save_writes_nothing(monkeypatch):
 
 
 def test_no_data_exits_1(monkeypatch):
-    def no_data(symbol, years, cfg):
+    def no_data(symbol, years, cfg, data="auto"):
         raise FileNotFoundError("no CSV")
     monkeypatch.setattr(bt, "get_bars", no_data)
     assert bt.main(["--symbol", "SPY"]) == 1

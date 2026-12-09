@@ -16,6 +16,8 @@ from trader import broker as broker_mod
 from trader.broker import Broker, DuplicateOrder, client_order_id
 from trader.store import set_state
 
+pytestmark = pytest.mark.risk
+
 
 def test_client_order_id_is_deterministic():
     d = date(2026, 12, 8)

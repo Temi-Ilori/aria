@@ -1,0 +1,26 @@
+# Keeps pinned versions current. Every pin in this repo (action SHAs, image
+# digests) is deliberately frozen; Dependabot opens a weekly PR to move them,
+# and CI tests that PR like any other change.
+#
+# Python packages are NOT listed: Dependabot can't update constraints.txt
+# (the full lock), so its PRs would conflict. Update those manually with
+# scripts/lock-deps.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker          # Dockerfile base image (tag + digest)
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker-compose  # postgres image in docker-compose.yml
+    directory: /
+    schedule:
+      interval: weekly

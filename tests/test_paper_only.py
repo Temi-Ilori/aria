@@ -7,6 +7,8 @@ import yaml
 from trader.broker import Broker
 from trader.config import LiveTradingRefused, load_config
 
+pytestmark = pytest.mark.risk
+
 
 @pytest.mark.parametrize("value", [True, "true", 1, "yes"])
 def test_config_with_live_enabled_refuses_to_load(tmp_path, value):

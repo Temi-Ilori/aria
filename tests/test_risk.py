@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from trader.risk import RiskManager
+
+pytestmark = pytest.mark.risk
 
 ACCOUNT = {"equity": 100_000.0, "cash": 100_000.0}
 
