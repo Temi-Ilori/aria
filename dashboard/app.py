@@ -1,107 +1,105 @@
-from __future__ import annotations
-"""Dashboard + background trading loop.
+"""ARIA dashboard: a read-only view of the trading database.
 
-Starts the engine in a background thread and serves a live status page.
-The page polls /api/state. Controls let you pause/resume the loop and run a
-single tick on demand.
+It never places orders and never runs the strategy. The trader runs on its
+own schedule (a Kubernetes CronJob) and writes to the same database; this app
+only reads it. To pause trading in Kubernetes, suspend the CronJob.
+
+Endpoints:
+  /              status page (polls /api/state)
+  /api/state     account, positions, risk limits, recent events
+  /api/journal   latest journal markdown (or ?day=YYYY-MM-DD)
+  /api/backtests recent backtest results
+  /healthz       liveness: the process is up and answering
+  /readyz        readiness: the database is reachable
+
+Production:  gunicorn "dashboard.app:create_app()"
+Local dev:   python -m dashboard.app
 """
-import os
-import sys
+from __future__ import annotations
+
 import logging
-import warnings
-from flask import Flask, jsonify, render_template, request, abort
+import os
 
-warnings.filterwarnings("ignore", message="urllib3 v2 only supports OpenSSL.*")
+from flask import Flask, jsonify, render_template, request
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-DASHBOARD_ROOT = os.path.dirname(os.path.abspath(__file__))
-
+from trader import store
 from trader.config import load_config
-from trader.engine import Engine
-from trader.store import recent_events, get_state
+from trader.logging_setup import setup_logging
 
-app = Flask(
-    __name__,
-    template_folder=os.path.join(DASHBOARD_ROOT, "templates"),
-    static_folder=os.path.join(DASHBOARD_ROOT, "static"),
-)
-cfg = load_config()
-engine = Engine(cfg)
-
-# Only autostart the loop if Alpaca keys are present.
-_keys_ok = bool(cfg["_keys"]["alpaca_key"] and cfg["_keys"]["alpaca_secret"])
-if _keys_ok:
-    engine.start_background()
+log = logging.getLogger("aria.dashboard")
 
 
-def _require_local():
-    """Block control endpoints from non-localhost callers."""
-    if request.remote_addr not in ("127.0.0.1", "::1"):
-        abort(403)
+def create_app(cfg: dict | None = None) -> Flask:
+    setup_logging("dashboard")
+    cfg = cfg or load_config()
+    app = Flask(__name__)
 
+    # Create tables if this is the first service to start. If the database
+    # isn't up yet, /readyz reports it and Kubernetes holds traffic back.
+    try:
+        store.init_db()
+    except Exception:
+        log.exception("database not reachable at startup")
 
-@app.route("/")
-def index():
-    return render_template("index.html")
+    @app.get("/")
+    def index():
+        return render_template("index.html")
 
+    @app.get("/api/state")
+    def api_state():
+        account = store.get_state("last_account") or {}
+        anchor = store.get_state("equity_anchor") or {}
+        start_eq = anchor.get("equity")
+        equity = account.get("equity")
+        day_pl = day_pl_pct = None
+        if start_eq and equity is not None:
+            day_pl = equity - start_eq
+            day_pl_pct = day_pl / start_eq * 100
+        return jsonify({
+            "mode": store.get_state("mode") or "paper",
+            "strategy_version": store.get_state("strategy_version"),
+            "market_open": store.get_state("market_open"),
+            "last_tick_ok": store.get_state("last_tick_ok"),
+            "last_tick_at": store.get_state("last_tick_at"),
+            "account": account,
+            "day_pl": day_pl,
+            "day_pl_pct": day_pl_pct,
+            "positions": store.get_state("last_positions") or {},
+            "symbols": cfg["symbols"],
+            "events": store.recent_events(60),
+            "risk": cfg["risk"],
+        })
 
-@app.route("/api/state")
-def api_state():
-    account = get_state("last_account") or {}
-    anchor = get_state("equity_anchor") or {}
-    start_eq = anchor.get("equity")
-    equity = account.get("equity")
-    day_pl = day_pl_pct = None
-    if start_eq and equity is not None:
-        day_pl = equity - start_eq
-        day_pl_pct = (day_pl / start_eq * 100) if start_eq else 0
+    @app.get("/api/journal")
+    def api_journal():
+        day = request.args.get("day")
+        if not day:
+            days = store.journal_days(1)
+            day = days[0] if days else None
+        markdown = store.get_journal(day) if day else None
+        return jsonify({"day": day, "markdown": markdown})
 
-    positions = get_state("last_positions") or {}
+    @app.get("/api/backtests")
+    def api_backtests():
+        return jsonify(store.recent_backtest_results(50))
 
-    return jsonify({
-        "mode": get_state("mode"),
-        "market_open": get_state("market_open"),
-        "keys_ok": _keys_ok,
-        "running": engine.is_running(),
-        "last_tick_ok": get_state("last_tick_ok"),
-        "account": account,
-        "day_pl": day_pl,
-        "day_pl_pct": day_pl_pct,
-        "positions": positions,
-        "symbols": cfg["symbols"],
-        "events": recent_events(60),
-        "risk": cfg["risk"],
-    })
+    @app.get("/healthz")
+    def healthz():
+        # Deliberately does NOT touch the database: if Postgres is down,
+        # restarting the dashboard wouldn't fix it, just cause a restart loop.
+        return jsonify({"status": "ok"})
 
+    @app.get("/readyz")
+    def readyz():
+        if store.ping():
+            return jsonify({"status": "ready"})
+        return jsonify({"status": "database unreachable"}), 503
 
-@app.route("/api/pause", methods=["POST"])
-def api_pause():
-    _require_local()
-    engine.stop()
-    return jsonify({"running": False})
-
-
-@app.route("/api/resume", methods=["POST"])
-def api_resume():
-    _require_local()
-    if _keys_ok:
-        engine.start_background()
-    return jsonify({"running": engine.is_running()})
-
-
-@app.route("/api/tick", methods=["POST"])
-def api_tick():
-    _require_local()
-    if not _keys_ok:
-        return jsonify({"ok": False, "reason": "missing Alpaca keys"})
-    engine.tick(force=True)
-    return jsonify({"ok": True})
+    return app
 
 
 if __name__ == "__main__":
+    # Local development only; containers run gunicorn.
     port = int(os.getenv("PORT", "5000"))
-    logging.getLogger("werkzeug").disabled = True
-    print(f"Dashboard running at http://127.0.0.1:{port}")
-    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
+    host = os.getenv("HOST", "127.0.0.1")
+    create_app().run(host=host, port=port, debug=False, use_reloader=False)

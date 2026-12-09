@@ -24,12 +24,13 @@ body{
     "bar bar"
     "hero hero"
     "pos risk"
-    "feed feed";
+    "feed feed"
+    "journal backtests";
   min-height:100vh;
 }
 @media(max-width:760px){
   .grid{grid-template-columns:1fr;
-    grid-template-areas:"bar" "hero" "pos" "risk" "feed";}
+    grid-template-areas:"bar" "hero" "pos" "risk" "feed" "journal" "backtests";}
 }
 
 .bar{grid-area:bar;background:var(--bg);display:flex;align-items:center;
@@ -64,6 +65,10 @@ body{
 
 .panel{background:var(--panel);padding:0}
 .positions{grid-area:pos}.risk{grid-area:risk}.feed{grid-area:feed}
+.journal{grid-area:journal}.backtests{grid-area:backtests;overflow-x:auto}
+.journaltext{margin:0;white-space:pre-wrap;max-height:360px;overflow:auto;color:var(--ink);font:inherit}
+.sub{color:var(--dim);letter-spacing:.1em;margin-left:8px}
+.lastrun{font-size:11px;color:var(--dim);letter-spacing:.08em}
 .panel-head{color:var(--dim);letter-spacing:.28em;font-size:11px;
   padding:14px 18px 10px;border-bottom:1px solid var(--line)}
 

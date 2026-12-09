@@ -1,5 +1,5 @@
 # ---- Trading mode ----
-live: false          # NEVER set true until you've watched paper results you trust
+live: false          # ARIA is paper-only. Any other value makes it refuse to start.
 poll_seconds: 60     # how often the loop wakes up
 
 # ---- Universe ----

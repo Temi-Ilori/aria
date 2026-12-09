@@ -1,4 +1,3 @@
-from __future__ import annotations
 """Backtester for the same strategy the live engine uses.
 
 It reuses trader.strategies.technical so what you test is exactly what trades.
@@ -16,33 +15,47 @@ Data source: Alpaca daily bars (needs your keys in .env). If keys are absent it
 falls back to a local CSV per symbol at data/<SYMBOL>.csv with a 'close' column
 (and optionally 'open').
 
+Results are saved to the database (backtest_results), tagged with a run ID.
+Parallel Kubernetes Jobs launched together pass the same --run-id so their
+results can be compared as one group. Exit code 1 if nothing could be tested.
+
 Usage:
   python3 -m backtest.run                 # uses config.yaml symbols + strategy
   python3 -m backtest.run --years 5 --symbol SPY
   python3 -m backtest.run --strategy v2   # compare the trend-state signal
+  python3 -m backtest.run --run-id nightly-2026-12-08 --no-save
 """
+from __future__ import annotations
+
 import argparse
-import os
+import logging
 import math
+import os
 import statistics
+import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from trader.config import load_config, base_dir
+from trader import store
+from trader.config import base_dir, load_config
+from trader.logging_setup import setup_logging
 from trader.strategies.technical import (
     compute_indicators,
     technical_signal,
     technical_signal_v2,
 )
 
+log = logging.getLogger("aria.backtest")
+
 
 # ---------- data ----------
 def load_bars_alpaca(symbol: str, years: int, keys: dict) -> pd.DataFrame:
+    from alpaca.data.enums import Adjustment
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
-    from alpaca.data.enums import Adjustment
 
     client = StockHistoricalDataClient(keys["alpaca_key"], keys["alpaca_secret"])
     start = datetime.now(timezone.utc) - timedelta(days=int(years * 365.25) + 10)
@@ -72,14 +85,16 @@ def load_bars_csv(symbol: str) -> pd.DataFrame:
     return df[["open", "close"]]
 
 
-def get_bars(symbol: str, years: int, cfg: dict) -> pd.DataFrame:
+def get_bars(symbol: str, years: int, cfg: dict) -> tuple[pd.DataFrame, str]:
+    """Returns (bars, data_source) where data_source is 'alpaca' or 'csv'."""
     keys = cfg["_keys"]
     if keys.get("alpaca_key") and keys.get("alpaca_secret"):
         try:
-            return load_bars_alpaca(symbol, years, keys)
+            return load_bars_alpaca(symbol, years, keys), "alpaca"
         except Exception as e:
-            print(f"  (Alpaca fetch failed: {e}; trying local CSV)")
-    return load_bars_csv(symbol)
+            log.warning("alpaca fetch failed; trying local CSV",
+                        extra={"symbol": symbol, "error": str(e)})
+    return load_bars_csv(symbol), "csv"
 
 
 # ---------- engine ----------
@@ -205,7 +220,10 @@ def print_report(results, years, strategy_name):
     }
     print(f"BACKTEST  ·  {years}y daily  ·  strategy: {labels[strategy_name]}")
     print("=" * 72)
-    header = f"{'SYM':<6}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}{'Sharpe':>9}{'Trades':>8}{'Win%':>7}"
+    header = (
+        f"{'SYM':<6}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}"
+        f"{'Sharpe':>9}{'Trades':>8}{'Win%':>7}"
+    )
     print(header)
     print("-" * 72)
     for r in results:
@@ -225,7 +243,8 @@ def print_report(results, years, strategy_name):
     print("=" * 72 + "\n")
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
+    setup_logging("backtester")
     cfg = load_config()
     ap = argparse.ArgumentParser()
     ap.add_argument("--years", type=int, default=5)
@@ -242,7 +261,14 @@ def main():
         default=None,
         help="signal formula to test; default = strategy.version in config.yaml",
     )
-    args = ap.parse_args()
+    ap.add_argument("--run-id", default=None,
+                    help="group results from parallel jobs; default = random ID")
+    ap.add_argument("--no-save", action="store_true",
+                    help="print only; don't write results to the database")
+    args = ap.parse_args(argv)
+    run_id = args.run_id or uuid.uuid4().hex[:12]
+    if not args.no_save:
+        store.init_db()
 
     symbols = [args.symbol] if args.symbol else cfg["symbols"]
     sp = cfg["strategy"]
@@ -252,22 +278,28 @@ def main():
 
     results = []
     for sym in symbols:
-        print(f"Fetching {sym} ...")
+        log.info("fetching bars", extra={"symbol": sym, "run_id": run_id})
         try:
-            df = get_bars(sym, args.years, cfg)
+            df, source = get_bars(sym, args.years, cfg)
         except Exception as e:
-            print(f"  skip {sym}: {e}")
+            log.warning("skipping symbol", extra={"symbol": sym, "error": str(e)})
             continue
         if df.empty or len(df) < sp["slow_ma"] + 5:
-            print(f"  skip {sym}: not enough data")
+            log.warning("skipping symbol: not enough data", extra={"symbol": sym})
             continue
-        results.append(backtest_symbol(sym, df, sp, risk, signal_func, args.cash))
+        result = backtest_symbol(sym, df, sp, risk, signal_func, args.cash)
+        results.append(result)
+        if not args.no_save:
+            store.save_backtest_result(run_id, strategy_name, args.years, source, result)
+        log.info("backtest result", extra={"run_id": run_id, "strategy": strategy_name,
+                                            **{k: v for k, v in result.items()}})
 
-    if results:
-        print_report(results, args.years, strategy_name)
-    else:
-        print("No results. Add Alpaca keys to .env or CSVs under data/.")
+    if not results:
+        log.error("no results: add Alpaca keys to .env or CSVs under data/")
+        return 1
+    print_report(results, args.years, strategy_name)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1,10 +1,11 @@
-from __future__ import annotations
 """Optional LLM overlay. Returns a sentiment score in [-1, 1] per symbol.
 
 IMPORTANT: this NEVER generates a trade. The engine only uses it to veto or
 dampen BUY signals that the technical layer already produced. If the Anthropic
 key is missing or the call fails, sentiment is treated as neutral (0.0).
 """
+from __future__ import annotations
+
 import json
 
 try:

@@ -1,4 +1,3 @@
-from __future__ import annotations
 """Hard risk gate. Sits between signals and execution. Can veto any order.
 
 Checks, in order:
@@ -8,9 +7,10 @@ Checks, in order:
   - shorting disabled -> never sell what you don't own
 Returns (allowed: bool, reason: str).
 """
-from datetime import date
+from __future__ import annotations
 
-from .store import get_state, set_state, log_event
+from .broker import market_today
+from .store import get_state, set_state
 
 
 class RiskManager:
@@ -24,7 +24,9 @@ class RiskManager:
 
     # ---- daily loss / kill switch ----
     def _start_equity_today(self, equity: float) -> float:
-        today = date.today().isoformat()
+        # Exchange date (America/New_York), not server time: containers run
+        # in UTC, where 'today' rolls over at 7-8 PM Eastern.
+        today = market_today().isoformat()
         rec = get_state("equity_anchor")
         if not rec or rec.get("date") != today:
             set_state("equity_anchor", {"date": today, "equity": equity})

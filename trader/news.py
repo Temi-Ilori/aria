@@ -1,7 +1,8 @@
-from __future__ import annotations
 """Pulls recent headlines per symbol from Alpaca's news endpoint.
 Returns [] on any failure so the overlay degrades to neutral.
 """
+from __future__ import annotations
+
 import logging
 from datetime import datetime, timedelta, timezone
 

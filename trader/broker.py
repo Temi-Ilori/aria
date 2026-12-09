@@ -1,17 +1,19 @@
+"""Thin wrapper over alpaca-py. Paper trading only, by design."""
 from __future__ import annotations
-"""Thin wrapper over alpaca-py. Paper vs live is a single flag."""
+
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
-from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import MarketOrderRequest, GetOrdersRequest
-from alpaca.trading.enums import OrderSide, TimeInForce, QueryOrderStatus
+from alpaca.common.exceptions import APIError
+from alpaca.data.enums import Adjustment
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
-from alpaca.data.enums import Adjustment
+from alpaca.trading.client import TradingClient
+from alpaca.trading.enums import OrderSide, QueryOrderStatus, TimeInForce
+from alpaca.trading.requests import GetOrdersRequest, MarketOrderRequest
 
 MARKET_TZ = ZoneInfo("America/New_York")
 
@@ -40,17 +42,37 @@ def market_today():
     return datetime.now(MARKET_TZ).date()
 
 
+def client_order_id(symbol: str, side: str, day=None) -> str:
+    """Deterministic order ID: one per symbol, side, and trading day.
+
+    Alpaca rejects a second order with an ID it has already seen, so if a
+    run crashes after sending an order and is retried, the retry cannot
+    place a duplicate. Example: aria-2026-12-08-AAPL-buy
+    """
+    day = day or market_today()
+    return f"aria-{day.isoformat()}-{symbol}-{side.lower()}"
+
+
+class DuplicateOrder(Exception):
+    """Alpaca already has an order with this client_order_id (a retry)."""
+
+    def __init__(self, client_order_id: str):
+        super().__init__(f"order {client_order_id} was already submitted")
+        self.client_order_id = client_order_id
+
+
 class Broker:
     def __init__(self, cfg: dict):
         keys = cfg["_keys"]
-        self.live = bool(cfg.get("live", False))
+        # Paper-only: this is hardcoded on purpose and never read from config.
+        self.live = False
         self.enabled = bool(keys["alpaca_key"] and keys["alpaca_secret"])
         if not self.enabled:
             self.trading = None
             self.data = None
             return
         self.trading = TradingClient(
-            keys["alpaca_key"], keys["alpaca_secret"], paper=not self.live
+            keys["alpaca_key"], keys["alpaca_secret"], paper=True
         )
         self.data = StockHistoricalDataClient(
             keys["alpaca_key"], keys["alpaca_secret"]
@@ -120,25 +142,35 @@ class Broker:
         return df.tail(lookback)
 
     # ---- execution ----
-    # Orders are NOT retried: if the connection drops mid-submit we can't tell
-    # whether the order went through, and resending could double-buy.
-    def market_buy(self, symbol: str, notional: float):
-        order = MarketOrderRequest(
+    # Orders are NOT retried here: if the connection drops mid-submit we can't
+    # tell whether the order went through. Every order carries a deterministic
+    # client_order_id, so a later re-run that resends it is rejected by Alpaca
+    # instead of creating a duplicate (raised here as DuplicateOrder).
+    def _submit(self, order: MarketOrderRequest):
+        try:
+            return self.trading.submit_order(order)
+        except APIError as e:
+            if "client_order_id must be unique" in str(e):
+                raise DuplicateOrder(order.client_order_id) from e
+            raise
+
+    def market_buy(self, symbol: str, notional: float, client_order_id: str):
+        return self._submit(MarketOrderRequest(
             symbol=symbol,
             notional=round(notional, 2),
             side=OrderSide.BUY,
             time_in_force=TimeInForce.DAY,
-        )
-        return self.trading.submit_order(order)
+            client_order_id=client_order_id,
+        ))
 
-    def market_sell_all(self, symbol: str):
-        return self.trading.close_position(symbol)
-
-    def market_sell_qty(self, symbol: str, qty: float):
-        order = MarketOrderRequest(
+    def market_sell_all(self, symbol: str, qty: float, client_order_id: str):
+        """Sell the whole position. A plain market order instead of
+        close_position(), because close_position can't carry a
+        client_order_id."""
+        return self._submit(MarketOrderRequest(
             symbol=symbol,
             qty=qty,
             side=OrderSide.SELL,
             time_in_force=TimeInForce.DAY,
-        )
-        return self.trading.submit_order(order)
+            client_order_id=client_order_id,
+        ))
