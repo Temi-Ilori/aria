@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
+from backtest import synthetic
 from trader import store
 from trader.config import base_dir, load_config
 from trader.logging_setup import setup_logging
@@ -85,8 +86,15 @@ def load_bars_csv(symbol: str) -> pd.DataFrame:
     return df[["open", "close"]]
 
 
-def get_bars(symbol: str, years: int, cfg: dict) -> tuple[pd.DataFrame, str]:
-    """Returns (bars, data_source) where data_source is 'alpaca' or 'csv'."""
+def get_bars(symbol: str, years: int, cfg: dict,
+             data: str = "auto") -> tuple[pd.DataFrame, str]:
+    """Returns (bars, data_source): 'synthetic', 'alpaca', or 'csv'.
+
+    data="synthetic" uses backtest/synthetic.py (symbol = scenario name) and
+    never touches the network, so CI can run it without API keys.
+    """
+    if data == "synthetic":
+        return synthetic.bars(symbol, years), "synthetic"
     keys = cfg["_keys"]
     if keys.get("alpaca_key") and keys.get("alpaca_secret"):
         try:
@@ -121,6 +129,7 @@ def backtest_symbol(
     equity_curve = []
     trades = []
     entry_price = None
+    entry_exposures = []  # each entry's size as a fraction of equity (measurement only)
     slip = slippage_bps / 10_000.0
 
     need = sp["slow_ma"] + 2
@@ -150,6 +159,7 @@ def backtest_symbol(
                 shares += qty
                 cash -= qty * buy_price
                 entry_price = buy_price
+                entry_exposures.append(spend / current_equity)
 
         elif sig == "SELL" and shares > 0:
             sell_price = fill * (1 - slip)
@@ -168,7 +178,10 @@ def backtest_symbol(
         shares = 0.0
     equity_curve.append(cash)
 
-    return summarize(symbol, equity_curve, trades, closes, starting_cash)
+    result = summarize(symbol, equity_curve, trades, closes, starting_cash)
+    # Lets the CI gate check that no entry ever exceeded the risk caps.
+    result["max_entry_exposure"] = max(entry_exposures, default=0.0)
+    return result
 
 
 def summarize(symbol, equity_curve, trades, closes, starting_cash):
@@ -213,22 +226,22 @@ def fmt_pct(x):
 
 
 def print_report(results, years, strategy_name):
-    print("\n" + "=" * 72)
+    print("\n" + "=" * 76)
     labels = {
         "v1": "MA crossover + RSI",
         "v2": "trend state + RSI",
     }
     print(f"BACKTEST  ·  {years}y daily  ·  strategy: {labels[strategy_name]}")
-    print("=" * 72)
+    print("=" * 76)
     header = (
-        f"{'SYM':<6}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}"
+        f"{'SYM':<10}{'Return':>11}{'Buy&Hold':>11}{'MaxDD':>10}"
         f"{'Sharpe':>9}{'Trades':>8}{'Win%':>7}"
     )
     print(header)
-    print("-" * 72)
+    print("-" * 76)
     for r in results:
         print(
-            f"{r['symbol']:<6}"
+            f"{r['symbol']:<10}"
             f"{fmt_pct(r['total_return']):>11}"
             f"{fmt_pct(r['buy_hold_return']):>11}"
             f"{fmt_pct(r['max_drawdown']):>10}"
@@ -236,11 +249,11 @@ def print_report(results, years, strategy_name):
             f"{r['num_trades']:>8}"
             f"{r['win_rate'] * 100:>6.0f}%"
         )
-    print("-" * 72)
+    print("-" * 76)
     print("Reading it: 'Return' is the strategy. 'Buy&Hold' is doing nothing but")
     print("holding the stock over the same period. If the strategy can't beat")
     print("Buy&Hold (and survive the drawdown), it has no edge worth risking money on.")
-    print("=" * 72 + "\n")
+    print("=" * 76 + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="signal formula to test; default = strategy.version in config.yaml",
     )
+    ap.add_argument("--data", choices=["auto", "synthetic"], default="auto",
+                    help="auto = Alpaca if keys are set, else CSV; "
+                         "synthetic = deterministic scenarios (no network)")
     ap.add_argument("--run-id", default=None,
                     help="group results from parallel jobs; default = random ID")
     ap.add_argument("--no-save", action="store_true",
@@ -270,7 +286,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_save:
         store.init_db()
 
-    symbols = [args.symbol] if args.symbol else cfg["symbols"]
+    if args.symbol:
+        symbols = [args.symbol]
+    elif args.data == "synthetic":
+        symbols = list(synthetic.SCENARIOS)
+    else:
+        symbols = cfg["symbols"]
     sp = cfg["strategy"]
     risk = cfg["risk"]
     strategy_name = args.strategy or sp.get("version", "v1")
@@ -280,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     for sym in symbols:
         log.info("fetching bars", extra={"symbol": sym, "run_id": run_id})
         try:
-            df, source = get_bars(sym, args.years, cfg)
+            df, source = get_bars(sym, args.years, cfg, args.data)
         except Exception as e:
             log.warning("skipping symbol", extra={"symbol": sym, "error": str(e)})
             continue
