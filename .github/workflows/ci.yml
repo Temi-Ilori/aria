@@ -214,7 +214,6 @@ jobs:
       - name: Registry path (GHCR requires lowercase)
         run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - name: Build and push (tags = commit SHA + latest)
-        id: bake
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
           TAG: ${{ github.sha }}
@@ -235,16 +234,19 @@ jobs:
             backtester.cache-from=type=gha,scope=backtester
             backtester.cache-to=type=gha,scope=backtester,mode=max
       - name: Summary
-        env:
-          METADATA: ${{ steps.bake.outputs.metadata }}
+        # Ask the registry for each pushed digest. (Passing bake's metadata
+        # output through an env var fails: with provenance it exceeds the
+        # Linux argument-size limit.)
         run: |
           {
             echo "### Published images"
             echo
-            echo "| Image | Digest |"
-            echo "|---|---|"
+            echo "| Image | Digest | Platforms |"
+            echo "|---|---|---|"
             for t in dashboard trader backtester; do
-              digest=$(jq -r --arg t "$t" '.[$t]["containerimage.digest"]' <<<"$METADATA")
-              echo "| \`${REGISTRY}/aria-${t}:${GITHUB_SHA}\` | \`${digest}\` |"
+              ref="${REGISTRY}/aria-${t}:${GITHUB_SHA}"
+              digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' | tr -d '"')
+              platforms=$(docker buildx imagetools inspect "$ref" --format '{{range .Manifest.Manifests}}{{if ne .Platform.Architecture "unknown"}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}{{end}}')
+              echo "| \`${ref}\` | \`${digest}\` | ${platforms} |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
