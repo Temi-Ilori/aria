@@ -1,0 +1,39 @@
+# Firewall rules inside the cluster (incoming traffic only).
+# 1. Deny all incoming traffic to every pod in the namespace by default.
+# 2. Postgres accepts connections only from pods labeled aria/db-client=true.
+# 3. The dashboard accepts HTTP on its port.
+# Outgoing traffic is left open: the trader must reach Alpaca and Anthropic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-from-db-clients
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {aria/db-client: "true"}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard-http
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: dashboard}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8000}

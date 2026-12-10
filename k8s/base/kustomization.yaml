@@ -1,0 +1,15 @@
+# Cluster-agnostic ARIA manifests. Overlays (k8s/overlays/*) pick the images.
+# Secrets are NOT here: they are created from .env by scripts/kind-up.sh
+# (or by your cloud's secret manager), so no credential is ever committed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aria
+labels:
+  - pairs: {app.kubernetes.io/part-of: aria}
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - dashboard.yaml
+  - trader.yaml
+  - backtester.yaml
+  - networkpolicy.yaml
