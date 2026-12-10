@@ -1,0 +1,57 @@
+# One trading pass every weekday at 9:35 New York time (5 minutes after the
+# open, so the first bar exists). To pause trading:
+#   kubectl -n aria patch cronjob trader -p '{"spec":{"suspend":true}}'
+# To run a pass now:
+#   kubectl -n aria create job --from=cronjob/trader trader-manual-$(date +%s)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: trader
+  labels: {app.kubernetes.io/name: trader}
+spec:
+  schedule: "35 9 * * 1-5"
+  timeZone: America/New_York        # follows daylight saving automatically
+  concurrencyPolicy: Forbid          # never two passes at once
+  startingDeadlineSeconds: 900       # if the cluster was down, still run up to 9:50
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # Retrying is safe: every order has a deterministic client_order_id,
+      # so Alpaca rejects a duplicate. Retries also cover Postgres not
+      # being ready yet.
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: trader
+            aria/db-client: "true"
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: trader
+              image: ghcr.io/temi-ilori/aria-trader:latest
+              envFrom:
+                - secretRef: {name: aria-broker}   # Alpaca paper keys, Anthropic key
+              env:
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: aria-postgres, key: password}
+                - name: DATABASE_URL
+                  value: postgresql+psycopg://aria:$(POSTGRES_PASSWORD)@postgres:5432/aria
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: tmp, emptyDir: {}}

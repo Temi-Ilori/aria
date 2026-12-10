@@ -1,0 +1,67 @@
+# Read-only web UI. A Deployment: Kubernetes keeps the requested number of
+# replicas running and replaces them one at a time on updates.
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+  labels: {app.kubernetes.io/name: dashboard}
+spec:
+  selector: {app.kubernetes.io/name: dashboard}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard
+  labels: {app.kubernetes.io/name: dashboard}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: dashboard}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dashboard
+        aria/db-client: "true"     # NetworkPolicy: may talk to Postgres
+    spec:
+      automountServiceAccountToken: false   # it never calls the Kubernetes API
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: dashboard
+          image: ghcr.io/temi-ilori/aria-dashboard:latest
+          ports:
+            - name: http
+              containerPort: 8000
+          # Only the database. The dashboard never gets broker or LLM keys.
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: aria-postgres, key: password}
+            - name: DATABASE_URL
+              value: postgresql+psycopg://aria:$(POSTGRES_PASSWORD)@postgres:5432/aria
+          # Readiness gates traffic (503 while the DB is unreachable);
+          # liveness only restarts a hung process and never checks the DB,
+          # so a database outage can't cause a restart loop.
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}   # gunicorn worker heartbeat files
+      volumes:
+        - {name: tmp, emptyDir: {}}

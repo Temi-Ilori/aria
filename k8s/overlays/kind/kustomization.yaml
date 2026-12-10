@@ -1,0 +1,10 @@
+# Local kind cluster: use the images built on this machine and loaded into
+# the cluster with `kind load`, instead of pulling from GHCR.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - {name: ghcr.io/temi-ilori/aria-dashboard, newName: aria-dashboard, newTag: local}
+  - {name: ghcr.io/temi-ilori/aria-trader, newName: aria-trader, newTag: local}
+  - {name: ghcr.io/temi-ilori/aria-backtester, newName: aria-backtester, newTag: local}

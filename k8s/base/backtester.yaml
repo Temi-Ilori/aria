@@ -1,0 +1,67 @@
+# Backtests as an Indexed Job: one pod per symbol, run in parallel, all
+# sharing one run ID so the dashboard groups them.
+#
+# This CronJob is suspended and never fires on its own; it is a template.
+# Start a run with:
+#   kubectl -n aria create job --from=cronjob/backtester backtest-$(date +%s)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backtester
+  labels: {app.kubernetes.io/name: backtester}
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      completionMode: Indexed
+      completions: 4          # one per symbol below
+      parallelism: 4
+      backoffLimitPerIndex: 1 # a failed symbol retries once without rerunning the others
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400   # clean up finished runs after a day
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backtester
+            aria/db-client: "true"
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: backtester
+              image: ghcr.io/temi-ilori/aria-backtester:latest
+              # Pod N (JOB_COMPLETION_INDEX, set by Kubernetes) tests symbol N.
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -- $SYMBOLS
+                  shift "$JOB_COMPLETION_INDEX"
+                  exec python -m backtest.run --symbol "$1" --years "$YEARS" --run-id "$RUN_ID"
+              envFrom:
+                - secretRef: {name: aria-broker}
+              env:
+                - {name: SYMBOLS, value: "AAPL MSFT SPY NVDA"}
+                - {name: YEARS, value: "2"}
+                - name: RUN_ID           # the Job's name, shared by all its pods
+                  valueFrom:
+                    fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/job-name']"}
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: aria-postgres, key: password}
+                - name: DATABASE_URL
+                  value: postgresql+psycopg://aria:$(POSTGRES_PASSWORD)@postgres:5432/aria
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 768Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: tmp, emptyDir: {}}

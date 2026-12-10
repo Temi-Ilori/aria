@@ -131,6 +131,44 @@ docker buildx bake -f docker-bake.hcl          # all three, both platforms
 docker buildx bake -f docker-bake.hcl --load   # and load into local Docker
 ```
 
+## Run on Kubernetes (kind)
+
+The same images on a local Kubernetes cluster
+([kind](https://kind.sigs.k8s.io) runs one inside Docker). Requires Docker,
+`kind` and `kubectl`, plus a filled-in `.env`.
+
+```bash
+scripts/kind-up.sh                                      # cluster, images, secrets, deploy
+kubectl -n aria port-forward svc/dashboard 8080:80      # http://127.0.0.1:8080
+kubectl -n aria create job --from=cronjob/trader trader-manual-$(date +%s)        # trade now
+kubectl -n aria create job --from=cronjob/backtester backtest-$(date +%s)         # backtest
+kubectl -n aria get pods
+kind delete cluster --name aria                          # tear it all down
+```
+
+| Piece | Kubernetes object | Why |
+|---|---|---|
+| Postgres | StatefulSet + PersistentVolumeClaim | stable name and its own disk that survives restarts |
+| dashboard | Deployment + Service, readiness `/readyz`, liveness `/healthz` | kept running; gets traffic only when the DB is reachable |
+| trader | CronJob `35 9 * * 1-5`, `timeZone: America/New_York` | one pass per trading day, DST-aware, `concurrencyPolicy: Forbid` |
+| backtester | suspended CronJob used as a template for an Indexed Job | one pod per symbol in parallel, sharing one run ID |
+| credentials | Secrets `aria-postgres`, `aria-broker` | created from `.env` by the script, never committed |
+| network | NetworkPolicies | deny incoming by default; only pods labeled `aria/db-client=true` reach Postgres |
+
+Layout: `k8s/base/` is cluster-agnostic (images point at GHCR);
+`k8s/overlays/kind/` swaps in the locally built `:local` images. Phase 5 adds
+an overlay for a managed cluster.
+
+Security: the namespace enforces the **restricted** Pod Security Standard,
+so the API server rejects any pod that runs as root or can escalate
+privileges. Every container has a read-only root filesystem, drops all Linux
+capabilities, and has CPU/memory requests and memory limits. The dashboard
+gets only the database password; only the trader and backtester get the
+Alpaca keys.
+
+Trader retries (`backoffLimit: 2`) are safe because each order's
+`client_order_id` is deterministic, so Alpaca rejects a duplicate.
+
 ## Run without Docker
 
 Requires Python 3.12.
@@ -247,7 +285,8 @@ backtest/     backtester
 tests/        pytest suite (fake broker, synthetic data; `-m risk` = CI gate)
 .github/      CI workflow and Dependabot
 requirements/ per-image dependencies (dashboard.txt, trader.txt)
-scripts/      lock-deps.sh (regenerates constraints.txt)
+k8s/          Kubernetes manifests: base/ + overlays/kind/
+scripts/      lock-deps.sh (regenerates constraints.txt), kind-up.sh (deploy to kind)
 Dockerfile, docker-compose.yml, docker-bake.hcl, gunicorn.conf.py
 journal/      historical journal markdown (new journals live in the DB)
 legacy/       old macOS launchd scripts, removed after Phase 4
@@ -259,7 +298,7 @@ legacy/       old macOS launchd scripts, removed after Phase 4
 - [x] Phase 1: separate services, Postgres, health checks, JSON logs, tests
 - [x] Phase 2: Docker images (multi-stage, non-root, amd64 + arm64) and `docker compose`
 - [x] Phase 3: GitHub Actions CI (lint, tests on SQLite + Postgres, risk gate) and GHCR images
-- [ ] Phase 4: Kubernetes on kind (CronJob, StatefulSet, Secrets, ConfigMap, Jobs)
+- [x] Phase 4: Kubernetes on kind (CronJob, StatefulSet, Secrets, Indexed Jobs, NetworkPolicy)
 - [ ] Phase 5: managed cluster with automated rollouts
 
 There is no warranty here. Backtest results are evidence to inspect, not a
